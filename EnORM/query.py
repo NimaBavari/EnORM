@@ -10,7 +10,7 @@ from typing import Any, Dict, Iterator, List, Optional
 
 import pyodbc
 
-from .column import BaseField, Column
+from .column import BaseField, Column, Comparison
 from .custom_types import BaseFieldRef, JoinEntity, QueryEntity
 from .db_engine import AbstractEngine
 from .exceptions import EntityError, FieldNotExist, MethodChainingError, MultipleResultsFound, QueryFormatError
@@ -139,7 +139,9 @@ class QueryBuilder:
 
             if "distinct" in self.data:
                 column_seq = "DISTINCT %s" % column_seq
-            parsed_str += "SELECT %s FROM %s" % (column_seq, table)
+            joined_tables = set(self.data.get("join", []))
+            from_tables = [table for table in dict.fromkeys(self.data["from"]) if table not in joined_tables]
+            parsed_str += "SELECT %s FROM %s" % (column_seq, ", ".join(from_tables))
         elif "delete" in self.data:
             table = self.data["from"][0]
             parsed_str = "DELETE FROM %s" % table
@@ -316,6 +318,21 @@ class Query:
 
         return self
 
+    def _add_implicit_equijoin(self, expr: Any) -> None:
+        if not isinstance(expr, Comparison) or expr.operator != "=":
+            return
+
+        left = expr.left if isinstance(expr.left, Column) else None
+        right = expr.right if isinstance(expr.right, Column) else None
+        if left is None or right is None or left.view_name == right.view_name:
+            return
+
+        from_tables = self.builder.data.setdefault("from", [])
+        joined_tables = set(self.builder.data.get("join", []))
+        for table in (left.view_name, right.view_name):
+            if table not in from_tables and table not in joined_tables:
+                from_tables.append(table)
+
     def filter(self, *exprs: Any) -> Query:
         """Exerts a series of valid comparison expressions as filtering criteria to the current instance.
 
@@ -327,11 +344,39 @@ class Query:
 
         Any number of criteria may be specified as separated by a comma.
 
+        When an equality criterion compares columns from different models, the related tables are implicitly added to
+        the `FROM` clause, separated by commas. The equality itself remains in the `WHERE` clause, forming an inner
+        equijoin without an explicit `JOIN`.
+
+        E.g.::
+
+            session.query(Employee, Employee.name, Department.name)
+                .filter(Employee.department_id == Department.id)
+                .all()
+
+            SELECT employees.name, departments.name
+            FROM employees, departments
+            WHERE employees.department_id = departments.id;
+
+        Additional criteria are appended to the `WHERE` clause in the order they are given. Any number of implicit
+        equijoins may be used in the same call.
+
+        E.g.::
+
+            session.query(Employee, Employee.name)
+                .filter(Employee.department_id == Department.id, Department.name == "Sales")
+                .all()
+
+            SELECT employees.name
+            FROM employees, departments
+            WHERE employees.department_id = departments.id AND departments.name = Sales;
+
         .. seealso::
 
             :meth:`.query.Query.filter_by` - filter on keyword arguments as criteria.
         """
         for expr in exprs:
+            self._add_implicit_equijoin(expr)
             self.builder.add_to_data("where", expr)
 
         return self

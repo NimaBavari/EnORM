@@ -1,6 +1,7 @@
 # Table of Contents
 
 * [column](#column)
+  * [Comparison](#column.Comparison)
   * [ComparisonMixin](#column.ComparisonMixin)
     * [binary\_ops](#column.ComparisonMixin.binary_ops)
   * [AliasingMixin](#column.AliasingMixin)
@@ -132,6 +133,16 @@
 
 Contains column-like classes.
 
+<a id="column.Comparison"></a>
+
+## Comparison Objects
+
+```python
+class Comparison(str)
+```
+
+SQL comparison expression that retains its operands for implicit join inference.
+
 <a id="column.ComparisonMixin"></a>
 
 ## ComparisonMixin Objects
@@ -147,7 +158,7 @@ Mixin providing SQL comparison and query operations.
 #### binary\_ops
 
 ```python
-def binary_ops(other: Any, operator: str) -> str
+def binary_ops(other: Any, operator: str) -> Comparison
 ```
 
 String representation for direct Python binary operations between :class:`column.BaseField` objects.
@@ -943,6 +954,33 @@ E.g.::
         .first()
 
 Any number of criteria may be specified as separated by a comma.
+
+When an equality criterion compares columns from different models, the related tables are implicitly added to
+the `FROM` clause, separated by commas. The equality itself remains in the `WHERE` clause, forming an inner
+equijoin without an explicit `JOIN`.
+
+E.g.::
+
+    session.query(Employee, Employee.name, Department.name)
+        .filter(Employee.department_id == Department.id)
+        .all()
+
+    SELECT employees.name, departments.name
+    FROM employees, departments
+    WHERE employees.department_id = departments.id;
+
+Additional criteria are appended to the `WHERE` clause in the order they are given. Any number of implicit
+equijoins may be used in the same call.
+
+E.g.::
+
+    session.query(Employee, Employee.name)
+        .filter(Employee.department_id == Department.id, Department.name == "Sales")
+        .all()
+
+    SELECT employees.name
+    FROM employees, departments
+    WHERE employees.department_id = departments.id AND departments.name = Sales;
 
 .. seealso::
 

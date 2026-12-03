@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any, List, Tuple
+from typing import Any, List, Sequence, Tuple, Type
 
 from EnORM import CASCADE, Column, ForeignKey, Integer, Model, Serial, String
 from EnORM.db_engine import AbstractEngine, DialectInferrer
@@ -16,23 +16,23 @@ class FakeCursor:
     def __init__(self, connection: FakeConnection) -> None:
         self.connection = connection
         self.open = True
-        self.description = []
+        self.description: Sequence[Tuple[str, str]] = ()
 
-    def execute(self, sql: str, *args: Any) -> Any:
+    def execute(self, sql: str, *args: Any) -> None:
         self.connection.executions.append([sql, *args])
         self.description = (("id", "col"), ("full_name", "col"), ("age", "col"))
 
     def close(self) -> None:
         self.open = False
 
-    def fetchall(self) -> List[Tuple[int, str]]:
+    def fetchall(self) -> List[Tuple[int, str, int]]:
         return [(17, "Jacques Trate", 30), (34, "Joanna Males", 30)]
 
 
 class FakeConnection:
     def __init__(self, conn_str: str) -> None:
         self.conn_str = conn_str
-        self.executions = []
+        self.executions: List[List[Any]] = []
         self.open = True
 
     def cursor(self) -> FakeCursor:
@@ -57,6 +57,15 @@ class FakeEngine(AbstractEngine):
 
     def release_connection(self, conn: FakeConnection) -> None:
         conn.close()
+
+
+def reset_model_state(*models: Type[Model]) -> None:
+    """Reset class-level aliasing and aggregate state so tests stay independent."""
+    for model in models:
+        model.alias = None
+        for field in model.get_fields().values():
+            setattr(field, "alias", None)
+            setattr(field, "aggs", [])
 
 
 class Human(Model):

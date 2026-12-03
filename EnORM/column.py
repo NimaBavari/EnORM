@@ -9,10 +9,25 @@ from .exceptions import IncompatibleArgument, OrphanColumn
 from .fkey import ForeignKey
 
 
+class Comparison(str):
+    """SQL comparison expression that retains its operands for implicit join inference."""
+
+    left: Any
+    right: Any
+    operator: str
+
+    def __new__(cls, sql: str, left: Any, right: Any, operator: str) -> Comparison:
+        comparison = super().__new__(cls, sql)
+        comparison.left = left
+        comparison.right = right
+        comparison.operator = operator
+        return comparison
+
+
 class ComparisonMixin:
     """Mixin providing SQL comparison and query operations."""
 
-    def binary_ops(self, other: Any, operator: str) -> str:
+    def binary_ops(self, other: Any, operator: str) -> Comparison:
         """String representation for direct Python binary operations between :class:`column.BaseField` objects.
 
         E.g.::
@@ -33,7 +48,7 @@ class ComparisonMixin:
             "%s.%s" % (other.view_name, other.variable_name) if hasattr(other, "compound_variable_name") else other
         )
         full_field_name = ".".join(self.compound_variable_name.split(", "))
-        return "%s %s %s" % (full_field_name, operator, other_compound)
+        return Comparison("%s %s %s" % (full_field_name, operator, other_compound), self, other, operator)
 
     def __eq__(self, other: Any) -> str:
         return self.binary_ops(other, "=")
